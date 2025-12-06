@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Math Quiz Game — 100 Levels</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--muted:#9aa4b2;--accent:#238636;--accent2:#2563eb;--purple:#6f42c1}
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:#fff;font-family:Inter, Arial, sans-serif;margin:0;display:flex;align-items:center;justify-content:center;height:100vh}
+  .card{background:var(--card);width:420px;padding:18px;border-radius:12px;box-shadow:0 6px 24px rgba(2,6,23,0.6)}
+  h1{font-size:20px;margin:0 0 10px}
+  .row{display:flex;gap:8px;align-items:center}
+  .controls{display:flex;gap:8px;margin-bottom:12px}
+  select,input[type=number]{background:#0b0f13;border:1px solid rgba(255,255,255,0.04);color:#fff;padding:8px;border-radius:8px}
+  button{border:0;padding:10px 12px;border-radius:8px;cursor:pointer;font-weight:600}
+  .btn-start{background:linear-gradient(180deg,var(--accent),#2ea043);color:#fff}
+  .btn-submit{background:linear-gradient(180deg,var(--accent2),#3b82f6);color:#fff}
+  .btn-voice{background:var(--purple);color:#fff}
+  #question{font-size:22px;margin:14px 0;text-align:center}
+  #answer{width:100%;padding:10px;border-radius:8px;border:none;background:#0b0f13;color:#fff;font-size:18px}
+  .meta{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+  .timer{font-weight:700}
+  .score{font-weight:700}
+  .levelbar{height:10px;background:#0b0f13;border-radius:8px;margin-top:10px;overflow:hidden}
+  .levelfill{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%}
+  .result{margin-top:10px;height:22px}
+  .small{font-size:13px;color:var(--muted)}
+  .footer{margin-top:12px;display:flex;justify-content:space-between;align-items:center}
+  .toprow{display:flex;justify-content:space-between;align-items:center}
+</style>
+</head>
+<body>
+<div class="card" role="application">
+  <div class="toprow">
+    <h1>🎮 Math Quiz — Play & Learn (100 Levels)</h1>
+    <div class="small">No login required</div>
+  </div>
+
+  <div class="controls">
+    <label class="small">Difficulty:
+      <select id="difficulty">
+        <option value="easy">Easy</option>
+        <option value="medium">Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+    </label>
+    <label class="small">Mode:
+      <select id="mode">
+        <option value="standard">Standard</option>
+      </select>
+    </label>
+    <button id="startBtn" class="btn-start">Start / Restart</button>
+  </div>
+
+  <div id="question">Press Start to begin</div>
+
+  <input id="answer" type="number" placeholder="Type your answer" />
+
+  <div class="row" style="margin-top:8px">
+    <button id="submitBtn" class="btn-submit">Submit</button>
+    <button id="voiceBtn" class="btn-voice">🎤 Voice</button>
+    <button id="nextBtn" style="background:#2d2f36;color:#fff;border-radius:8px;padding:10px 12px">Next</button>
+  </div>
+
+  <div class="meta">
+    <div class="timer">⏱ Time: <span id="timeLeft">--</span>s</div>
+    <div class="score">⭐ Score: <span id="score">0</span></div>
+  </div>
+
+  <div class="result" id="result"></div>
+
+  <div class="level-info" style="margin-top:8px">
+    <div class="small">Level: <span id="level">0</span> / 100</div>
+    <div class="levelbar" aria-hidden="true"><div class="levelfill" id="levelFill"></div></div>
+  </div>
+
+  <div class="footer">
+    <div class="small">Tip: Higher difficulty => harder questions but more points</div>
+    <div class="small">Made with ❤️</div>
+  </div>
+</div>
+
+<script>
+// --- Game state ---
+const TOTAL_LEVELS = 100;
+let currentLevel = 0;
+let correctAnswer = null;
+let score = 0;
+let timer = null;
+let timeLeft = 0;
+let listening = false;
+
+const difficultyEl = document.getElementById('difficulty');
+const startBtn = document.getElementById('startBtn');
+const questionEl = document.getElementById('question');
+const answerEl = document.getElementById('answer');
+const submitBtn = document.getElementById('submitBtn');
+const resultEl = document.getElementById('result');
+const timeLeftEl = document.getElementById('timeLeft');
+const scoreEl = document.getElementById('score');
+const levelEl = document.getElementById('level');
+const levelFill = document.getElementById('levelFill');
+const nextBtn = document.getElementById('nextBtn');
+const voiceBtn = document.getElementById('voiceBtn');
+
+// --- Audio using WebAudio API (no external files) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function beep(freq, duration=0.08){
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.connect(g); g.connect(audioCtx.destination);
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.1, audioCtx.currentTime + 0.01);
+  o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+  setTimeout(()=>{o.stop()}, duration*1000+20);
+}
+function playCorrect(){beep(880,0.12);beep(660,0.07)}
+function playWrong(){beep(200,0.12);beep(160,0.12)}
+function playTick(){beep(1000,0.03)}
+
+// --- Utility: generate question based on difficulty and level ---
+function generateQuestion(){
+  const diff = difficultyEl.value; // easy/medium/hard
+  // scale with level (larger level -> larger numbers)
+  const scale = 1 + (currentLevel / TOTAL_LEVELS) * 4; // 1..5
+  let a,b,op;
+  if(diff === 'easy'){
+    a = randInt(1, Math.floor(10*scale));
+    b = randInt(1, Math.floor(10*scale));
+    op = choose(['+','-']);
+  } else if(diff === 'medium'){
+    a = randInt(1, Math.floor(20*scale));
+    b = randInt(1, Math.floor(12*scale));
+    op = choose(['+','-','*']);
+  } else { // hard
+    a = randInt(2, Math.floor(30*scale));
+    b = randInt(2, Math.floor(20*scale));
+    op = choose(['+','-','*','/']);
+  }
+
+  // If division, ensure integer result for simplicity
+  if(op === '/'){
+    const prod = a * b;
+    correctAnswer = b; // keep division as (a*b) / a = b -> but rearrange
+    questionEl.textContent = `Solve: ${prod} ÷ ${a}`;
+    // so correctAnswer = prod / a = b
+    correctAnswer = prod / a;
+  } else {
+    questionEl.textContent = `Solve: ${a} ${op} ${b}`;
+    correctAnswer = eval(`${a}${op}${b}`);
+  }
+
+  // Set timer based on difficulty and level
+  let baseTime = diff === 'easy' ? 20 : diff === 'medium' ? 15 : 10;
+  // faster as level increases slightly
+  baseTime = Math.max(5, Math.round(baseTime - (currentLevel / 25)));
+  startTimer(baseTime);
+}
+function randInt(min,max){return Math.floor(Math.random()*(max-min+1))+min}
+function choose(arr){return arr[Math.floor(Math.random()*arr.length)]}
+
+// --- Timer ---
+function startTimer(seconds){
+  clearInterval(timer);
+  timeLeft = seconds;
+  timeLeftEl.textContent = timeLeft;
+  timer = setInterval(()=>{
+    timeLeft -= 1;
+    if(timeLeft <= 0){
+      clearInterval(timer);
+      timeLeftEl.textContent = 0;
+      onTimeOut();
+    } else {
+      timeLeftEl.textContent = timeLeft;
+      // small tick sound last 3 seconds
+      if(timeLeft <= 3) playTick();
+    }
+  },1000);
+}
+function onTimeOut(){
+  resultEl.innerHTML = `<span style="color:#f87171">⏳ Time's up! Correct: ${correctAnswer}</span>`;
+  playWrong();
+}
+
+// --- Handlers ---
+function startGame(){
+  score = 0;
+  currentLevel = 1;
+  updateUI();
+  generateQuestion();
+  answerEl.focus();
+}
+
+function submitAnswer(){
+  const val = answerEl.value.trim();
+  if(val === ''){resultEl.innerHTML = '<span class="small">Please enter an answer</span>';return}
+  clearInterval(timer);
+  const user = Number(val);
+  const isCorrect = Math.abs(user - Number(correctAnswer)) < 1e-6;
+  if(isCorrect){
+    // scoring: base points + difficulty multiplier + level bonus
+    const diff = difficultyEl.value;
+    const base = diff === 'easy' ? 10 : diff === 'medium' ? 20 : 35;
+    const levelBonus = Math.floor(currentLevel/10);
+    const timeBonus = Math.max(0, Math.floor(timeLeft/2));
+    const gained = base + levelBonus + timeBonus;
+    score += gained;
+    resultEl.innerHTML = `<span style="color:#86efac">✔ Correct! +${gained} points</span>`;
+    playCorrect();
+  } else {
+    resultEl.innerHTML = `<span style="color:#f87171">❌ Wrong! Correct: ${correctAnswer}</span>`;
+    playWrong();
+  }
+  scoreEl.textContent = score;
+}
+
+function nextLevel(){
+  if(currentLevel < TOTAL_LEVELS) currentLevel += 1;
+  else currentLevel = TOTAL_LEVELS;
+  updateUI();
+  generateQuestion();
+  answerEl.value = '';
+  resultEl.textContent = '';
+}
+
+function updateUI(){
+  levelEl.textContent = currentLevel;
+  const pct = Math.round((currentLevel / TOTAL_LEVELS) * 100);
+  levelFill.style.width = pct + '%';
+  scoreEl.textContent = score;
+}
+
+// Buttons
+startBtn.addEventListener('click', ()=>{ startGame(); });
+submitBtn.addEventListener('click', ()=>{ submitAnswer(); });
+nextBtn.addEventListener('click', ()=>{ nextLevel(); });
+answerEl.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') submitAnswer(); });
+
+// --- Voice input (Web Speech API) ---
+if('webkitSpeechRecognition' in window || 'SpeechRecognition' in window){
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const rec = new SpeechRec();
+  rec.lang = 'en-IN';
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+
+  voiceBtn.addEventListener('click', ()=>{
+    try{
+      rec.start();
+      resultEl.textContent = '🎧 Listening...';
+    }catch(e){console.warn(e)}
+  });
+
+  rec.onresult = (ev) => {
+    const spoken = ev.results[0][0].transcript;
+    // try to extract digits from spoken text
+    const digits = spoken.replace(/[^0-9\-\.]/g,'');
+    answerEl.value = digits || spoken;
+    resultEl.textContent = '🎤 Captured';
+  };
+  rec.onerror = (e)=>{ resultEl.textContent = 'Voice error'; }
+} else {
+  voiceBtn.addEventListener('click', ()=>{ alert('Voice input not supported in this browser'); });
+}
+
+// --- Auto-start if user wants ---
+// generateQuestion(); // start only when user presses Start
+
+// Accessibility: focus on answer
+answerEl.setAttribute('aria-label','Your answer');
+
+</script>
+</body>
+</html>
